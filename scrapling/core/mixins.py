@@ -1,6 +1,54 @@
 from scrapling.core._types import Any, Dict
 
 
+def _escape_css_ident(value: str) -> str:
+    """Escape a string as a CSS identifier per CSSOM CSS.escape()."""
+    if not value:
+        return ""
+    out = []
+    length = len(value)
+    for i, ch in enumerate(value):
+        code = ord(ch)
+        if code == 0x0000:
+            out.append("\ufffd")
+        elif (
+            (0x0001 <= code <= 0x001F)
+            or code == 0x007F
+            or (i == 0 and 0x0030 <= code <= 0x0039)
+            or (i == 1 and 0x0030 <= code <= 0x0039 and value[0] == "-")
+        ):
+            out.append(f"\\{code:x} ")
+        elif i == 0 and length == 1 and ch == "-":
+            out.append("\\-")
+        elif (
+            code >= 0x0080
+            or ch in ("-", "_")
+            or (0x0030 <= code <= 0x0039)
+            or (0x0041 <= code <= 0x005A)
+            or (0x0061 <= code <= 0x007A)
+        ):
+            out.append(ch)
+        else:
+            out.append(f"\\{ch}")
+    return "".join(out)
+
+
+def _xpath_literal(value: str) -> str:
+    """Safely quote a string literal for use in XPath 1.0."""
+    if "'" not in value:
+        return f"'{value}'"
+    if '"' not in value:
+        return f'"{value}"'
+    parts = value.split("'")
+    tokens = []
+    for idx, part in enumerate(parts):
+        if part:
+            tokens.append(f"'{part}'")
+        if idx < len(parts) - 1:
+            tokens.append('"' + "'" + '"')
+    return f"concat({', '.join(tokens)})"
+
+
 class SelectorsGeneration:
     """
     Functions for generating selectors
@@ -26,12 +74,13 @@ class SelectorsGeneration:
             if target.parent:
                 if target.attrib.get("id"):
                     # id is enough
+                    elem_id = target.attrib["id"]
                     if css:
-                        part = f"#{target.attrib['id']}"
+                        part = f"#{_escape_css_ident(elem_id)}"
                     elif full_path:
-                        part = f"*[@id='{target.attrib['id']}']"
+                        part = f"*[@id={_xpath_literal(elem_id)}]"
                     else:
-                        part = f"[@id='{target.attrib['id']}']"
+                        part = f"[@id={_xpath_literal(elem_id)}]"
                     selectorPath.append(part)
                     if not full_path:
                         return " > ".join(reversed(selectorPath)) if css else "//*" + "/".join(reversed(selectorPath))
@@ -58,6 +107,8 @@ class SelectorsGeneration:
                 if target is None or target.tag == "html":
                     return " > ".join(reversed(selectorPath)) if css else "//" + "/".join(reversed(selectorPath))
             else:
+                if not selectorPath and target.tag:
+                    selectorPath.append(target.tag)
                 break
 
         return " > ".join(reversed(selectorPath)) if css else "//" + "/".join(reversed(selectorPath))
